@@ -21,35 +21,6 @@ Vitest (unit + integration) · Playwright (end-to-end).
 - Node.js 20 or newer
 - A PostgreSQL database (Neon free tier, a local install, or Docker)
 
-## Local setup
-```bash
-npm install
-cp .env.example .env          # Windows PowerShell: copy .env.example .env
-# edit .env: set DATABASE_URL and AUTH_SECRET
-npx prisma migrate dev        # applies all migrations
-```
-Prisma cannot express two partial unique indexes, so add them once as their own migration:
-```bash
-npx prisma migrate dev --create-only --name partial_indexes
-# open the new prisma/migrations/<timestamp>_partial_indexes/migration.sql,
-# paste in the contents of prisma/manual/partial_indexes.sql, save, then:
-npx prisma migrate dev
-```
-Seed demo data and start the app:
-```bash
-npx prisma db seed            # synthetic demo society "Cedar Heights" (wipes existing data!)
-npm run slots:ensure          # delivery windows for the next 14 days
-npm run dev                   # http://localhost:3000
-```
-
-### Environment variables
-| Variable | Required | Purpose |
-|---|---|---|
-| `DATABASE_URL` | yes | PostgreSQL connection string |
-| `AUTH_SECRET` | yes | Signs session cookies and derives delivery codes (16+ characters) |
-| `APP_URL` | no | Public address of the app |
-
-The app refuses to start with a clear message if a required variable is missing or weak.
 
 ## Demo accounts (synthetic data, local/demo use only)
 Password for every account: `Demo@12345`
@@ -79,39 +50,6 @@ simultaneous bookings never exceeding capacity, one-time code expiry / attempts 
 failed deliveries, admin settings and windows, people management, reports scoping, sign-in lockout and password changes.
 End-to-end tests cover: the full intake-to-delivery flow, a failed attempt followed by a reschedule, admin creating a window,
 access control, the landing page, and mobile layouts at 390px.
-
-## Production
-```bash
-npm run build && npm start
-```
-1. Create a PostgreSQL database and set `DATABASE_URL` and `AUTH_SECRET` (use a new random secret; never reuse the demo one).
-2. Apply migrations from your machine or CI: `npx prisma migrate deploy` (includes the partial-index migration).
-3. **Do not run the demo seed in production** (the seed refuses to run when `NODE_ENV=production`).
-4. Create the first society and admin: set `BOOTSTRAP_SOCIETY`, `BOOTSTRAP_ADMIN_NAME`, `BOOTSTRAP_ADMIN_EMAIL`,
-   `BOOTSTRAP_ADMIN_PASSWORD` and run `npm run bootstrap` (see the comment at the top of `scripts/bootstrap-society.ts`).
-   Then sign in, change the password, and add residents, team and delivery windows from the admin screens.
-5. Hosting example (Vercel + Neon): import the repository, add the environment variables, deploy. `postinstall` runs `prisma generate`.
-   Use Neon's direct connection string for `DATABASE_URL` unless you know how your pooler handles transactions
-   (the booking code relies on row locks inside transactions).
-6. Health check: `GET /api/health` returns `{"status":"ok","database":"up"}`.
-
-## Running many societies (platform owner)
-Every society is a separate record: all of its data carries the society's id and every query is scoped to it, so societies never see each other's data.
-A **platform owner** is a person who creates and manages societies. They are not tied to one society and see only counts and account details, never residents or parcels.
-
-```bash
-# make your own account a platform owner (PowerShell shown; use export on macOS/Linux)
-$env:OWNER_EMAIL="you@example.com"
-$env:OWNER_NAME="Your Name"            # only when the account does not exist yet
-$env:OWNER_PASSWORD="a-long-password"  # only when the account does not exist yet
-npm run make-owner
-```
-Sign in and you land on the platform area (`/platform`): create a society and its first admin (optionally with standard delivery windows),
-see every society with its counts, reset a society admin's password, and deactivate or reactivate a society.
-
-**Importing residents:** a society admin can add many residents at once: Residents and flats, then "Import from CSV". Download the template,
-upload the file, check the preview, confirm. Buildings and flats are created when new, and each resident gets a random temporary password
-(shown once, as a downloadable list). Up to 300 residents per file.
 
 ## Project structure
 ```
