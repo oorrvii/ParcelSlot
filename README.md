@@ -2,6 +2,7 @@
 
 Scheduled parcel deliveries for apartment societies. Parcels are received at an authorised society desk,
 residents choose a delivery window, and a runner delivers within that window, confirmed by a one-time code.
+Live App Link: https://parcel-slot-5iov38sxn-oorrviis-projects.vercel.app/
 
 **Roles:** resident, receiving staff, runner, society admin. **Multi-tenant:** every record belongs to a society.
 
