@@ -1,0 +1,324 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  RESIDENT
+  RECEIVING_STAFF
+  RUNNER
+  SOCIETY_ADMIN
+}
+
+enum ParcelStatus {
+  RECEIVED_AT_DESK
+  SCHEDULED
+  ASSIGNED
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+  ON_HOLD
+}
+
+enum ParcelCategory {
+  DOCUMENT
+  SMALL_PACKAGE
+  MEDIUM_PACKAGE
+  LARGE_PACKAGE
+  FRAGILE
+  GROCERY
+  OTHER
+}
+
+enum BookingStatus {
+  ACTIVE
+  CANCELLED
+  COMPLETED
+}
+
+enum AssignmentStatus {
+  ASSIGNED
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model Society {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  timezone  String   @default("Asia/Kolkata")
+  address   String?
+  isActive  Boolean  @default(true)
+
+  /** Residents can book or change a window until this many minutes before it starts. */
+  bookingCutoffMinutes Int @default(120)
+  /** Suggested capacity when new delivery windows are created. */
+  defaultSlotCapacity  Int @default(8)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  buildings     Building[]
+  flats         Flat[]
+  memberships   SocietyMembership[]
+  parcels       Parcel[]
+  slots         DeliverySlot[]
+  bookings      SlotBooking[]
+  assignments   DeliveryAssignment[]
+  parcelEvents  ParcelEvent[]
+  otps          DeliveryOtp[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+}
+
+model Building {
+  id        String   @id @default(uuid())
+  societyId String
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  society Society @relation(fields: [societyId], references: [id])
+  flats   Flat[]
+
+  @@unique([societyId, name])
+}
+
+model Flat {
+  id         String   @id @default(uuid())
+  societyId  String
+  buildingId String
+  flatNumber String
+  floor      Int?
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  society     Society             @relation(fields: [societyId], references: [id])
+  building    Building            @relation(fields: [buildingId], references: [id])
+  memberships SocietyMembership[]
+  parcels     Parcel[]
+
+  @@unique([societyId, buildingId, flatNumber])
+  @@index([societyId])
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  phone        String?
+  passwordHash String
+  isActive     Boolean  @default(true)
+
+  /** Failed sign-in attempts since the last success; reaching the limit locks the account for a while. */
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+
+  /** Platform owners create and manage societies. Set only through scripts/make-platform-owner.ts. */
+  isPlatformOwner  Boolean   @default(false)
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships           SocietyMembership[]
+  parcelsReceived       Parcel[]             @relation("ReceivedBy")
+  bookings              SlotBooking[]
+  assignmentsAsRunner   DeliveryAssignment[] @relation("RunnerAssignments")
+  assignmentsAsAssigner DeliveryAssignment[] @relation("AssignerAssignments")
+  parcelEvents          ParcelEvent[]
+  notifications         Notification[]
+  auditLogs             AuditLog[]
+}
+
+model SocietyMembership {
+  id        String   @id @default(uuid())
+  societyId String
+  userId    String
+  flatId    String?
+  role      Role
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  society Society  @relation(fields: [societyId], references: [id])
+  user    User     @relation(fields: [userId], references: [id])
+  flat    Flat?    @relation(fields: [flatId], references: [id])
+  parcels Parcel[]
+
+  @@unique([societyId, userId, role])
+  @@index([societyId, role])
+  @@index([userId])
+}
+
+model Parcel {
+  id                   String         @id @default(uuid())
+  societyId            String
+  residentMembershipId String
+  flatId               String
+  carrierName          String
+  trackingNumber       String?
+  category             ParcelCategory @default(SMALL_PACKAGE)
+  description          String?
+  photoUrl             String?
+  storageLocation      String?
+  status               ParcelStatus   @default(RECEIVED_AT_DESK)
+  receivedAt           DateTime       @default(now())
+  receivedByUserId     String
+  currentSlotId        String?
+  createdAt            DateTime       @default(now())
+  updatedAt            DateTime       @updatedAt
+
+  society            Society              @relation(fields: [societyId], references: [id])
+  residentMembership SocietyMembership    @relation(fields: [residentMembershipId], references: [id])
+  flat               Flat                 @relation(fields: [flatId], references: [id])
+  receivedBy         User                 @relation("ReceivedBy", fields: [receivedByUserId], references: [id])
+  currentSlot        DeliverySlot?        @relation("CurrentSlot", fields: [currentSlotId], references: [id])
+  bookings           SlotBooking[]
+  assignments        DeliveryAssignment[]
+  events             ParcelEvent[]
+  otps               DeliveryOtp[]
+  notifications      Notification[]
+
+  @@index([societyId, status, receivedAt])
+  @@index([societyId, residentMembershipId])
+  @@index([societyId, flatId])
+  // Partial unique index on (societyId, trackingNumber): see prisma/manual/partial_indexes.sql
+}
+
+model DeliverySlot {
+  id        String   @id @default(uuid())
+  societyId String
+  date      DateTime @db.Date
+  startTime String
+  endTime   String
+  capacity  Int
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  society        Society       @relation(fields: [societyId], references: [id])
+  bookings       SlotBooking[]
+  currentParcels Parcel[]      @relation("CurrentSlot")
+
+  @@unique([societyId, date, startTime, endTime])
+  @@index([societyId, date])
+}
+
+model SlotBooking {
+  id             String        @id @default(uuid())
+  societyId      String
+  parcelId       String
+  slotId         String
+  status         BookingStatus @default(ACTIVE)
+  bookedByUserId String
+  bookedAt       DateTime      @default(now())
+  cancelledAt    DateTime?
+  createdAt      DateTime      @default(now())
+
+  society  Society      @relation(fields: [societyId], references: [id])
+  parcel   Parcel       @relation(fields: [parcelId], references: [id])
+  slot     DeliverySlot @relation(fields: [slotId], references: [id])
+  bookedBy User         @relation(fields: [bookedByUserId], references: [id])
+
+  @@index([societyId, slotId, status])
+  @@index([parcelId])
+  // One ACTIVE booking per parcel: partial unique index in prisma/manual/partial_indexes.sql
+}
+
+model DeliveryAssignment {
+  id               String           @id @default(uuid())
+  societyId        String
+  parcelId         String
+  runnerUserId     String
+  assignedByUserId String
+  assignedAt       DateTime         @default(now())
+  startedAt        DateTime?
+  completedAt      DateTime?
+  status           AssignmentStatus @default(ASSIGNED)
+
+  society    Society @relation(fields: [societyId], references: [id])
+  parcel     Parcel  @relation(fields: [parcelId], references: [id])
+  runner     User    @relation("RunnerAssignments", fields: [runnerUserId], references: [id])
+  assignedBy User    @relation("AssignerAssignments", fields: [assignedByUserId], references: [id])
+
+  @@index([societyId, runnerUserId, status])
+  @@index([societyId, assignedAt])
+  @@index([parcelId])
+}
+
+model ParcelEvent {
+  id          String        @id @default(uuid())
+  societyId   String
+  parcelId    String
+  actorUserId String?
+  eventType   String
+  fromStatus  ParcelStatus?
+  toStatus    ParcelStatus?
+  note        String?
+  metadata    Json?
+  createdAt   DateTime      @default(now())
+
+  society Society @relation(fields: [societyId], references: [id])
+  parcel  Parcel  @relation(fields: [parcelId], references: [id])
+  actor   User?   @relation(fields: [actorUserId], references: [id])
+
+  @@index([societyId, parcelId, createdAt])
+}
+
+model DeliveryOtp {
+  id           String    @id @default(uuid())
+  societyId    String
+  parcelId     String
+  codeHash     String
+  expiresAt    DateTime
+  attemptCount Int       @default(0)
+  consumedAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  society Society @relation(fields: [societyId], references: [id])
+  parcel  Parcel  @relation(fields: [parcelId], references: [id])
+
+  @@index([societyId, parcelId])
+}
+
+model Notification {
+  id        String    @id @default(uuid())
+  societyId String
+  userId    String
+  parcelId  String?
+  type      String
+  title     String
+  body      String
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  society Society @relation(fields: [societyId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+  parcel  Parcel? @relation(fields: [parcelId], references: [id])
+
+  @@index([societyId, userId, readAt])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  societyId   String
+  actorUserId String
+  action      String
+  entityType  String
+  entityId    String
+  metadata    Json
+  createdAt   DateTime @default(now())
+
+  society Society @relation(fields: [societyId], references: [id])
+  actor   User    @relation(fields: [actorUserId], references: [id])
+
+  @@index([societyId, createdAt])
+  @@index([societyId, entityType, entityId])
+}
